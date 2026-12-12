@@ -1,0 +1,29 @@
+# External reference mod archives, extracted binaries, decompilations, and upstream repos
+references/
+WOTR-CONTENTS-MODS-CN/
+
+# .NET build and test artifacts
+bin/
+obj/
+dist/
+out/
+TestResults/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.vscode/
+.idea/
+
+# Local machine overrides (game install path, NuGet cache path)
+GamePath.props
+GamePath.local.props
+Directory.Build.user.props
+
+# Logs, dumps, and temporary scratch artifacts
+*.log
+*.tmp
+*.cache
+.DS_Store
+Thumbs.db

@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="..\..\GamePath.props" Condition="Exists('..\..\GamePath.props')" />
+
+  <PropertyGroup>
+    <WrathInstallDir Condition="'$(WrathInstallDir)' == ''">D:\SteamLibrary\steamapps\common\Pathfinder Second Adventure</WrathInstallDir>
+    <TargetFramework>net481</TargetFramework>
+    <AssemblyName>WrathEnemyEvolution</AssemblyName>
+    <Version>0.6.0</Version>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>WrathEnemyEvolution</RootNamespace>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+    <RestoreAdditionalProjectSources Condition="Exists('E:\Program\Caches\NuGet\packages')">E:\Program\Caches\NuGet\packages</RestoreAdditionalProjectSources>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="$(WrathInstallDir)\Wrath_Data\Managed\Assembly-CSharp*.dll" Publicize="true" Private="false" />
+    <Reference Include="$(WrathInstallDir)\Wrath_Data\Managed\Owlcat*.dll" Publicize="true" Private="false" />
+    <Reference Include="$(WrathInstallDir)\Wrath_Data\Managed\Core*.dll" Private="false" />
+    <Reference Include="$(WrathInstallDir)\Wrath_Data\Managed\Unity*.dll" Private="false" />
+    <Reference Include="$(WrathInstallDir)\Wrath_Data\Managed\UnityModManager\UnityModManager.dll*" Publicize="true" Private="false" />
+    <Reference Include="$(WrathInstallDir)\Wrath_Data\Managed\UnityModManager\0Harmony.dll*" Private="false" />
+    <Reference Include="$(WrathInstallDir)\Wrath_Data\Managed\Newtonsoft.Json.dll*" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Info.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Update="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="BepInEx.AssemblyPublicizer.MSBuild" Version="0.4.2" IncludeAssets="build; contentfiles" PrivateAssets="all" />
+  </ItemGroup>
+</Project>
