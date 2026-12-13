@@ -9,6 +9,24 @@ namespace WrathEnemyEvolution.Core
         private readonly HashSet<string> m_Targets = new HashSet<string>();
         private float m_NextCast;
         public int PulseIndex { get; private set; }
+        public bool HasPending => m_Phases.Count > 0;
+
+        public BossPhaseDefinition PeekNextPhase() => m_Phases.Count > 0 ? m_Phases.Peek() : null;
+
+        public int RemainingPulsesFor(BossPhaseDefinition phase)
+        {
+            if (phase == null || m_Phases.Count == 0)
+                return 0;
+            int count = 0;
+            foreach (var queued in m_Phases)
+            {
+                if (queued == phase)
+                    count++;
+                else
+                    break;
+            }
+            return count;
+        }
 
         public static int PulseCount(BossActionEffectKind effect) =>
             effect == BossActionEffectKind.Storm || effect == BossActionEffectKind.FinalTide
@@ -50,18 +68,24 @@ namespace WrathEnemyEvolution.Core
             }
         }
 
-        public void FinishPulse(BossPhaseDefinition phase, float now, bool interrupted)
+        public int FinishPulse(BossPhaseDefinition phase, float now, bool interrupted)
         {
             if (interrupted)
             {
+                int cancelled = 0;
                 while (m_Phases.Count > 0 && m_Phases.Peek() == phase)
+                {
                     m_Phases.Dequeue();
+                    cancelled++;
+                }
                 m_Targets.Clear();
                 PulseIndex = 0;
                 m_NextCast = now + 0.5f;
+                return cancelled;
             }
-            else
-                m_NextCast = Math.Max(m_NextCast, now + 0.5f);
+
+            m_NextCast = Math.Max(m_NextCast, now + 0.5f);
+            return 0;
         }
 
         public void Clear()

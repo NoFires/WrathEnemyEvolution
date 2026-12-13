@@ -171,7 +171,7 @@ namespace WrathEnemyEvolution.Mechanics
             {
                 var entry = s_ActiveEntries[i];
                 if (entry.Unit.IsDisposed || entry.Unit.Descriptor == null || !entry.Unit.IsPlayerFaction || !entry.Unit.IsInCombat
-                    || !entry.Original.IsAttached || !entry.Original.IsSuppressed || now >= entry.ExpireSeconds)
+                    || !entry.Original.IsAttached || entry.Original.IsDisposed || !entry.Original.IsSuppressed || now >= entry.ExpireSeconds)
                     ReleaseAt(i);
                 else
                     i++;

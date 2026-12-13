@@ -38,11 +38,14 @@ namespace WrathEnemyEvolution.Mechanics
         private static readonly Dictionary<UnitEntityData, Buff> s_Charges = new Dictionary<UnitEntityData, Buff>();
         private static readonly PersistentSaveGuard s_Rerolls = new PersistentSaveGuard();
 
+        private static bool IsRemovable(Buff buff) =>
+            buff != null && buff.IsAttached && !buff.IsDisposed && buff.Owner?.Unit?.IsDisposed == false;
+
         public static void Clear()
         {
             s_Rerolls.Clear();
             foreach (var charge in s_Charges.Values)
-                if (charge.IsAttached)
+                if (IsRemovable(charge))
                     charge.Remove();
             s_Charges.Clear();
         }
@@ -52,7 +55,7 @@ namespace WrathEnemyEvolution.Mechanics
             if (!s_Charges.TryGetValue(unit, out var charge))
                 return;
             s_Charges.Remove(unit);
-            if (charge.IsAttached)
+            if (IsRemovable(charge))
                 charge.Remove();
         }
 
@@ -69,7 +72,8 @@ namespace WrathEnemyEvolution.Mechanics
 
         public static int GetRemainingStacks(UnitEntityData unit)
         {
-            return unit != null && s_Charges.TryGetValue(unit, out var charge) && charge.IsActive ? 1 : 0;
+            return unit != null && !unit.IsDisposed && s_Charges.TryGetValue(unit, out var charge)
+                && !charge.IsDisposed && charge.IsActive ? 1 : 0;
         }
 
         internal static bool IsProtectedSave(RuleSavingThrow evt, bool includeDeath)

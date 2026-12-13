@@ -42,8 +42,12 @@ namespace WrathEnemyEvolution.Blueprints
             int? modifier = null;
             if (settings.SelectedTier == DifficultyPresetTier.Custom && Ability.IsSpell)
             {
-                level = Math.Max(1, unit.Progression.CharacterLevel) + Math.Min(5, Math.Max(0, settings.CustomClBonus));
-                modifier = unit.Stats.Charisma.Bonus + Math.Min(5, Math.Max(0, settings.CustomDcBonus));
+                int clBonus = Math.Min(5, Math.Max(0, settings.CustomClBonus));
+                int dcBonus = Math.Min(5, Math.Max(0, settings.CustomDcBonus));
+                if (clBonus > 0)
+                    level = Math.Max(1, unit.Progression.CharacterLevel) + clBonus;
+                if (dcBonus > 0)
+                    modifier = unit.Stats.Charisma.Bonus + dcBonus;
             }
 
             Metamagic magic = 0;

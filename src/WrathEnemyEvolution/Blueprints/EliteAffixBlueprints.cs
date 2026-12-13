@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Kingmaker.Blueprints;
 using Kingmaker.Blueprints.Classes;
 using Kingmaker.Blueprints.JsonSystem;
+using Kingmaker.Designers.Mechanics.Buffs;
 using Kingmaker.EntitySystem.Stats;
 using Kingmaker.Enums;
 using Kingmaker.Enums.Damage;
@@ -58,6 +59,23 @@ namespace WrathEnemyEvolution.Blueprints
         public static BlueprintBuff BuffFallenOath { get; private set; }
         public static BlueprintBuff BuffAbyssalDespair { get; private set; }
         public static BlueprintBuff BuffShadowPursuit { get; private set; }
+
+        // --- M2 Boss Flavor & Counterplay Buffs (zero Save/SR/Touch-AC buffs) ---
+        public static BlueprintBuff BuffQuasitGigglingShrink { get; private set; }
+        public static BlueprintBuff BuffQuasitBoastExposed { get; private set; }
+        public static BlueprintBuff BuffShadowMantleDisrupted { get; private set; }
+        public static BlueprintBuff BuffXanthirSwarmDispersed { get; private set; }
+
+        // --- M1 Counterplay Payoff, Squad Formation & Role Visual Cue Buffs ---
+        public static BlueprintBuff BuffTacticalOpening { get; private set; }
+        public static BlueprintBuff BuffSpellOpening { get; private set; }
+        public static BlueprintBuff BuffCounterplayExposed { get; private set; }
+        public static BlueprintBuff BuffFormationSynergy { get; private set; }
+
+        // --- M3 Turn-Based Counterplay Prep Buff (zero Save/SR/Touch-AC buffs) ---
+        public static BlueprintBuff BuffTbTelegraphPrep { get; private set; }
+        private static readonly Dictionary<EliteRoleVisualId, BlueprintBuff> s_RoleVisualBuffs =
+            new Dictionary<EliteRoleVisualId, BlueprintBuff>();
         private static readonly Dictionary<BossId, BlueprintBuff> s_BossBriefings = new Dictionary<BossId, BlueprintBuff>();
 
         private static bool s_Created;
@@ -279,26 +297,134 @@ namespace WrathEnemyEvolution.Blueprints
 
             BuffFallenOath = CreateBuff("WEE_Buff_FallenOath",
                 "堕落圣誓", "Fallen Oath",
-                "米娜戈受压后斯汤顿陷入狂怒（+2 AB，+4 伤害，+15 移速；三豁免不变）。",
-                "Staunton unleashes his Fallen Oath (+2 AB, +4 DMG, +15 Speed).",
+                $"米娜戈受压或阵亡后斯汤顿陷入狂怒（+{BossFlavorPolicy.FallenOathAttackBonus} AB，+{BossFlavorPolicy.FallenOathDamageBonus} 伤害，+{BossFlavorPolicy.FallenOathSpeedBonus} 移速；三豁免不变），同时舍防露出破绽（AC {BossFlavorPolicy.FallenOathRecklessAcPenalty}）。击杀顺序反制：先压制米娜戈即可逼出斯汤顿破绽并趁机集火！",
+                $"Pressuring or defeating Minagho drives Staunton into a reckless frenzy (+{BossFlavorPolicy.FallenOathAttackBonus} AB, +{BossFlavorPolicy.FallenOathDamageBonus} DMG, +{BossFlavorPolicy.FallenOathSpeedBonus} Speed; saves unchanged) while exposing a Reckless Opening ({BossFlavorPolicy.FallenOathRecklessAcPenalty} AC). Kill-order counterplay: pressure Minagho first to expose Staunton's guard, then focus him down!",
                 StackingType.Replace,
                 comps: new BlueprintComponent[]
                 {
-                    CreateStatBonus("$FallenOathAb", StatType.AdditionalAttackBonus, 2, ModifierDescriptor.Morale),
-                    CreateStatBonus("$FallenOathDmg", StatType.AdditionalDamage, 4, ModifierDescriptor.Morale),
-                    CreateStatBonus("$FallenOathSpd", StatType.Speed, 15, ModifierDescriptor.Morale)
+                    CreateStatBonus("$FallenOathAb", StatType.AdditionalAttackBonus, BossFlavorPolicy.FallenOathAttackBonus, ModifierDescriptor.Morale),
+                    CreateStatBonus("$FallenOathDmg", StatType.AdditionalDamage, BossFlavorPolicy.FallenOathDamageBonus, ModifierDescriptor.Morale),
+                    CreateStatBonus("$FallenOathSpd", StatType.Speed, BossFlavorPolicy.FallenOathSpeedBonus, ModifierDescriptor.Morale),
+                    CreateStatBonus("$FallenOathRecklessAc", StatType.AC, BossFlavorPolicy.FallenOathRecklessAcPenalty, ModifierDescriptor.Penalty)
                 });
 
             BuffAbyssalDespair = CreateBuff("WEE_Buff_AbyssalDespair",
                 "深渊绝望", "Abyssal Despair",
-                "幻象护盾使天生护甲提高 3，移速提高 15。可用接触攻击绕过护甲。",
-                "An illusory veil grants +3 natural armor and +15 speed. Touch attacks bypass the armor.",
+                $"斯汤顿受压或阵亡后米娜戈展开幻象护盾（天生护甲 +{BossFlavorPolicy.AbyssalDespairNaturalArmorBonus}，移速 +{BossFlavorPolicy.AbyssalDespairSpeedBonus}；三豁免不变）。击杀顺序反制：用接触攻击/射线绕过幻盾，并打断她的定身他人！",
+                $"Pressuring or defeating Staunton raises Minagho's illusory veil (+{BossFlavorPolicy.AbyssalDespairNaturalArmorBonus} Natural Armor, +{BossFlavorPolicy.AbyssalDespairSpeedBonus} Speed; saves unchanged). Kill-order counterplay: bypass the veil with touch/ray attacks and interrupt her Hold Person!",
                 StackingType.Replace,
                 comps: new BlueprintComponent[]
                 {
-                    CreateStatBonus("$DespairAc", StatType.AC, 3, ModifierDescriptor.NaturalArmor),
-                    CreateStatBonus("$DespairSpd", StatType.Speed, 15, ModifierDescriptor.Enhancement)
+                    CreateStatBonus("$DespairAc", StatType.AC, BossFlavorPolicy.AbyssalDespairNaturalArmorBonus, ModifierDescriptor.NaturalArmor),
+                    CreateStatBonus("$DespairSpd", StatType.Speed, BossFlavorPolicy.AbyssalDespairSpeedBonus, ModifierDescriptor.Enhancement)
                 });
+
+            // --- M2 Boss Flavor & Counterplay Buffs ---
+            BuffQuasitGigglingShrink = CreateBuff("WEE_Buff_QuasitGigglingShrink",
+                "咯咯缩小术", "Giggling Shrink",
+                "被可悲夸塞魔的恶作剧缩小 1 个体型等级（持续 6 秒，战后自动恢复）。",
+                "Shrunk 1 size category by the Pathetic Quasit's prank (6s; auto-restores after combat).",
+                StackingType.Replace,
+                comps: new BlueprintComponent[]
+                {
+                    new ChangeUnitSize { name = "$QuasitShrink", SizeDelta = -1 }
+                });
+            BuffQuasitGigglingShrink.m_Flags = 0;
+
+            BuffQuasitBoastExposed = CreateBuff("WEE_Buff_QuasitBoastExposed",
+                "炫耀破绽", "Boastful Opening",
+                $"可悲夸塞魔得意忘形或恶作剧反噬露出破绽：AC {BossFlavorPolicy.QuasitBoastAcPenalty}（三豁免不变）。趁机集火可触发破局奖励！",
+                $"The Pathetic Quasit is exposed by boasting or prank backlash: {BossFlavorPolicy.QuasitBoastAcPenalty} AC (saves unchanged). Punish it for a counterplay payoff!",
+                StackingType.Replace,
+                comps: new BlueprintComponent[]
+                {
+                    CreateStatBonus("$QuasitBoastAc", StatType.AC, BossFlavorPolicy.QuasitBoastAcPenalty, ModifierDescriptor.Penalty)
+                });
+            BuffQuasitBoastExposed.m_Flags = 0;
+
+            BuffShadowMantleDisrupted = CreateBuff("WEE_Buff_ShadowMantleDisrupted",
+                "猎手失势", "Shadow Mantle Disrupted",
+                $"暗影狩猎受阻导致暗影斗篷动摇：AC {BossFlavorPolicy.ShadowMantleDisruptedAcPenalty}，持续 12 秒（三豁免不变）。",
+                $"Shadow Hunt was foiled, destabilizing Playful Darkness's mantle: {BossFlavorPolicy.ShadowMantleDisruptedAcPenalty} AC for 12s (saves unchanged).",
+                StackingType.Replace,
+                comps: new BlueprintComponent[]
+                {
+                    CreateStatBonus("$ShadowMantleAc", StatType.AC, BossFlavorPolicy.ShadowMantleDisruptedAcPenalty, ModifierDescriptor.Penalty)
+                });
+            BuffShadowMantleDisrupted.m_Flags = 0;
+
+            BuffXanthirSwarmDispersed = CreateBuff("WEE_Buff_XanthirSwarmDispersed",
+                "虫群溃散", "Swarm Dispersed",
+                $"双元素冲击驱散虫群护体，本体暴露：AC {BossFlavorPolicy.XanthirSwarmDispersedAcPenalty}，持续 12 秒（三豁免不变）。",
+                $"Dual-element hits dispersed the swarm, exposing the host: {BossFlavorPolicy.XanthirSwarmDispersedAcPenalty} AC for 12s (saves unchanged).",
+                StackingType.Replace,
+                comps: new BlueprintComponent[]
+                {
+                    CreateStatBonus("$XanthirDispersedAc", StatType.AC, BossFlavorPolicy.XanthirSwarmDispersedAcPenalty, ModifierDescriptor.Penalty)
+                });
+            BuffXanthirSwarmDispersed.m_Flags = 0;
+
+            // --- M1 Counterplay Payoff, Squad Formation & Role Visual Cue Buffs ---
+            BuffTacticalOpening = CreateBuff("WEE_Buff_TacticalOpening",
+                "洞察破绽", "Tactical Opening",
+                $"战术反制激励：+{CounterplayPayoffPolicy.TacticalOpeningAttackBonus} 攻击/武器伤害，+{CounterplayPayoffPolicy.TacticalOpeningSpellDamageBonusPercent}% 法术伤害。",
+                $"Counterplay momentum: +{CounterplayPayoffPolicy.TacticalOpeningAttackBonus} attack and +{CounterplayPayoffPolicy.TacticalOpeningWeaponDamageBonus} weapon damage, +{CounterplayPayoffPolicy.TacticalOpeningSpellDamageBonusPercent}% spell damage.",
+                StackingType.Replace,
+                comps: new BlueprintComponent[]
+                {
+                    CreateStatBonus("$TacticalOpeningAb", StatType.AdditionalAttackBonus, CounterplayPayoffPolicy.TacticalOpeningAttackBonus, ModifierDescriptor.UntypedStackable),
+                    CreateStatBonus("$TacticalOpeningDmg", StatType.AdditionalDamage, CounterplayPayoffPolicy.TacticalOpeningWeaponDamageBonus, ModifierDescriptor.UntypedStackable)
+                });
+            BuffTacticalOpening.m_Flags = 0;
+
+            BuffSpellOpening = CreateBuff("WEE_Buff_SpellOpening",
+                "施法破口", "Spell Opening",
+                $"骗出反制后的施法空档：+{CounterplayPayoffPolicy.SpellOpeningAttackBonus} 攻击，+{CounterplayPayoffPolicy.SpellOpeningSpellDamageBonusPercent}% 法术伤害。",
+                $"Baited counter opening: +{CounterplayPayoffPolicy.SpellOpeningAttackBonus} attack and +{CounterplayPayoffPolicy.SpellOpeningSpellDamageBonusPercent}% spell damage.",
+                StackingType.Replace,
+                comps: new BlueprintComponent[]
+                {
+                    CreateStatBonus("$SpellOpeningAb", StatType.AdditionalAttackBonus, CounterplayPayoffPolicy.SpellOpeningAttackBonus, ModifierDescriptor.UntypedStackable)
+                });
+            BuffSpellOpening.m_Flags = 0;
+
+            BuffCounterplayExposed = CreateBuff("WEE_Buff_CounterplayExposed",
+                "反制破防", "Counterplay Exposed",
+                $"机制遭破解而暴露弱点：AC {CounterplayPayoffPolicy.CounterplayExposedAcPenalty}，承受玩家伤害 +{CounterplayPayoffPolicy.CounterplayExposedIncomingDamageBonusPercent}%。",
+                $"Exposed by counterplay: {CounterplayPayoffPolicy.CounterplayExposedAcPenalty} AC and +{CounterplayPayoffPolicy.CounterplayExposedIncomingDamageBonusPercent}% damage taken from the party.",
+                StackingType.Replace,
+                comps: new BlueprintComponent[]
+                {
+                    CreateStatBonus("$CounterplayExposedAc", StatType.AC, CounterplayPayoffPolicy.CounterplayExposedAcPenalty, ModifierDescriptor.Penalty)
+                });
+            BuffCounterplayExposed.m_Flags = 0;
+
+            BuffFormationSynergy = CreateBuff("WEE_Buff_FormationSynergy",
+                "精英阵型协同", "Squad Formation Synergy",
+                $"精英小队阵型协同：攻击检定 +{SquadFormationPolicy.FormationSynergyAttackBonus}、天生护甲 AC +{SquadFormationPolicy.FormationSynergyNaturalArmorBonus}（不增加豁免/法抗/接触 AC）。击杀阵眼即可破阵！",
+                $"Elite squad synergy: +{SquadFormationPolicy.FormationSynergyAttackBonus} attack and +{SquadFormationPolicy.FormationSynergyNaturalArmorBonus} Natural Armor AC (no Save/SR/Touch AC bonus). Slay the anchor to break formation!",
+                StackingType.Replace,
+                comps: new BlueprintComponent[]
+                {
+                    CreateStatBonus("$FormationSynergyAb", StatType.AdditionalAttackBonus, SquadFormationPolicy.FormationSynergyAttackBonus, ModifierDescriptor.UntypedStackable),
+                    CreateStatBonus("$FormationSynergyAc", StatType.AC, SquadFormationPolicy.FormationSynergyNaturalArmorBonus, ModifierDescriptor.NaturalArmor)
+                });
+            BuffFormationSynergy.m_Flags = 0;
+
+            // --- M3 Turn-Based Counterplay Prep Buff ---
+            BuffTbTelegraphPrep = CreateBuff("WEE_Buff_TbTelegraphPrep",
+                "蓄力预警（下回合生效）", "Telegraph Prep (Next Turn)",
+                "目标正在回合制蓄力预警，将在其下回合开始时生效。本回合内控制打断、击退出圈、元素反制或护卫可破解并触发反制破口。",
+                "Charging a turn-based telegraph that resolves at the start of this unit's next turn. Interrupt with control, push out, hit elemental counters, or guard the marked ally this round to break it and earn a Counterplay Payoff.",
+                StackingType.Replace);
+            BuffTbTelegraphPrep.m_Flags = 0;
+
+            RegisterRoleVisualBuff(EliteRoleVisualId.Bulwark, "WEE_Buff_RoleCue_Bulwark", "精英职阶光环：铁壁", "Role Cue: Bulwark");
+            RegisterRoleVisualBuff(EliteRoleVisualId.Arcane, "WEE_Buff_RoleCue_Arcane", "精英职阶光环：奥术", "Role Cue: Arcane");
+            RegisterRoleVisualBuff(EliteRoleVisualId.Divine, "WEE_Buff_RoleCue_Divine", "精英职阶光环：神术", "Role Cue: Divine");
+            RegisterRoleVisualBuff(EliteRoleVisualId.Assassin, "WEE_Buff_RoleCue_Assassin", "精英职阶光环：刺客", "Role Cue: Assassin");
+            RegisterRoleVisualBuff(EliteRoleVisualId.Sniper, "WEE_Buff_RoleCue_Sniper", "精英职阶光环：狙击", "Role Cue: Sniper");
+            RegisterRoleVisualBuff(EliteRoleVisualId.Commander, "WEE_Buff_RoleCue_Commander", "精英职阶光环：统帅", "Role Cue: Commander");
 
             foreach (var def in BossCatalog.Encounters.Values)
             {
@@ -394,6 +520,11 @@ namespace WrathEnemyEvolution.Blueprints
             return s_AdaptiveBuffs.TryGetValue(energyType, out var b) ? b : null;
         }
 
+        public static BlueprintBuff GetRoleVisualBuff(EliteRoleVisualId roleVisual)
+        {
+            return s_RoleVisualBuffs.TryGetValue(roleVisual, out var b) ? b : null;
+        }
+
         public static IEnumerable<BlueprintBuff> AllAdaptiveBuffs => s_AdaptiveBuffs.Values;
 
         public static void RefreshLocalizedStrings()
@@ -438,6 +569,19 @@ namespace WrathEnemyEvolution.Blueprints
                 $"Currently adapted to {energyType} (Resist 20, 3s switch ICD).",
                 StackingType.Replace,
                 comps: new BlueprintComponent[] { res });
+        }
+
+        private static void RegisterRoleVisualBuff(EliteRoleVisualId roleVisual, string name, string cnTitle, string enTitle)
+        {
+            var buff = CreateBuff(
+                name,
+                cnTitle,
+                enTitle,
+                "精英职阶视觉锚点（无属性加成）。",
+                "Elite role visual cue (no stat bonus).",
+                StackingType.Replace);
+            buff.m_Flags = BlueprintBuff.Flags.HiddenInUi;
+            s_RoleVisualBuffs[roleVisual] = buff;
         }
 
         private static BlueprintFeature CreateFeature(string name, string cnTitle, string enTitle, string cnDesc, string enDesc)
@@ -490,10 +634,17 @@ namespace WrathEnemyEvolution.Blueprints
 
             string fxSource = name switch
             {
-                "WEE_Buff_WarCry" => VanillaGuids.BuffBless,
+                "WEE_Buff_WarCry" or "WEE_Buff_FormationSynergy" => VanillaGuids.BuffBless,
                 "WEE_Buff_BossPhaseShield" or "WEE_Buff_FortifiedBarrier" => VanillaGuids.BuffHeroism,
                 "WEE_Buff_AbyssalSurge" or "WEE_Buff_AbyssalDespair" or "WEE_Buff_ShadowPursuit" => VanillaGuids.BuffHaste,
                 "WEE_Buff_FallenOath" => VanillaGuids.BuffRage,
+                "WEE_Buff_TacticalOpening" or "WEE_Buff_RoleCue_Divine" => VanillaGuids.BuffInspireCourageEffect,
+                "WEE_Buff_SpellOpening" or "WEE_Buff_RoleCue_Arcane" => VanillaGuids.BuffForesight,
+                "WEE_Buff_CounterplayExposed" or "WEE_Buff_QuasitGigglingShrink" or "WEE_Buff_QuasitBoastExposed" or "WEE_Buff_ShadowMantleDisrupted" or "WEE_Buff_XanthirSwarmDispersed" => VanillaGuids.BuffFaerieFire,
+                "WEE_Buff_RoleCue_Bulwark" => VanillaGuids.BuffStoneskin,
+                "WEE_Buff_RoleCue_Assassin" => VanillaGuids.BuffVampiricShadowShield,
+                "WEE_Buff_RoleCue_Sniper" or "WEE_Buff_TbTelegraphPrep" => VanillaGuids.BuffStudyTarget,
+                "WEE_Buff_RoleCue_Commander" => VanillaGuids.BuffSmiteEvil,
                 _ => null
             };
             var fx = fxSource == null ? null : ResourcesLibrary.TryGetBlueprint<BlueprintBuff>(fxSource)?.FxOnStart;
@@ -518,19 +669,37 @@ namespace WrathEnemyEvolution.Blueprints
 
         private static UnityEngine.Sprite GetIcon(string name)
         {
+            string buffIconGuid = name switch
+            {
+                "WEE_Buff_TacticalOpening" => VanillaGuids.BuffInspireCourageEffect,
+                "WEE_Buff_SpellOpening" => VanillaGuids.BuffForesight,
+                "WEE_Buff_CounterplayExposed" => VanillaGuids.BuffFaerieFire,
+                "WEE_Buff_FormationSynergy" => VanillaGuids.BuffBless,
+                _ => null
+            };
+            if (buffIconGuid != null)
+            {
+                var buffIcon = ResourcesLibrary.TryGetBlueprint<BlueprintBuff>(buffIconGuid)?.Icon;
+                if (buffIcon != null)
+                    return buffIcon;
+            }
+
             string guid = name switch
             {
                 "WEE_Affix_DeathEmbers" or "WEE_Buff_DeathEmbersMark" or "WEE_Buff_Adaptive_Fire" => VanillaGuids.SpellFireball,
                 "WEE_Trait_GraveChill" or "WEE_Buff_Adaptive_Cold" => VanillaGuids.SpellSnowball,
                 "WEE_Trait_OverloadCircuit" or "WEE_Buff_OverloadedCircuit" or "WEE_Buff_Adaptive_Electricity" => VanillaGuids.SpellLightningBolt,
                 "WEE_Trait_RunicResonance" or "WEE_Affix_SpellCounter" or "WEE_Buff_SpellCounterReady" => VanillaGuids.SpellMagicMissile,
-                "WEE_Affix_SpellbreakerFocus" or "WEE_Buff_PhaseBreakerExposed" => VanillaGuids.SpellDispelMagicGreater,
-                "WEE_Buff_ShadowPursuit" => VanillaGuids.SpellSenseVitals,
+                "WEE_Affix_SpellbreakerFocus" or "WEE_Buff_PhaseBreakerExposed" or "WEE_Buff_CounterplayExposed" => VanillaGuids.SpellDispelMagicGreater,
+                "WEE_Buff_SpellOpening" or "WEE_Buff_TbTelegraphPrep" => VanillaGuids.SpellTrueStrike,
+                "WEE_Buff_ShadowPursuit" or "WEE_Buff_ShadowMantleDisrupted" => VanillaGuids.SpellSenseVitals,
+                "WEE_Buff_QuasitGigglingShrink" or "WEE_Buff_QuasitBoastExposed" => VanillaGuids.SpellCommandGreaterFall,
+                "WEE_Buff_XanthirSwarmDispersed" => VanillaGuids.SpellUnholyBlight,
                 "WEE_Affix_AbyssalPainLink" or "WEE_Buff_PainLink" => VanillaGuids.SpellHarmCast,
                 "WEE_Trait_AbyssalBloodlust" or "WEE_Buff_AbyssalSurge" or "WEE_Trait_FanaticSacrifice" => VanillaGuids.SpellFear,
                 "WEE_Affix_AdaptiveCarapace" or "WEE_Trait_ApexTrample" => VanillaGuids.SpellChainLightning,
                 "WEE_Buff_StaggeredBrief" => VanillaGuids.SpellHoldPerson,
-                "WEE_Affix_BloodRage" or "WEE_Buff_BloodRage" or "WEE_Affix_WarCry" or "WEE_Buff_WarCry" => VanillaGuids.AbilityVitalStrikeStandard,
+                "WEE_Affix_BloodRage" or "WEE_Buff_BloodRage" or "WEE_Affix_WarCry" or "WEE_Buff_WarCry" or "WEE_Buff_TacticalOpening" or "WEE_Buff_FormationSynergy" => VanillaGuids.AbilityVitalStrikeStandard,
                 _ => VanillaGuids.SpellHealCast
             };
             return ResourcesLibrary.TryGetBlueprint<BlueprintAbility>(guid)?.Icon;

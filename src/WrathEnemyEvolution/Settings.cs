@@ -42,6 +42,12 @@ namespace WrathEnemyEvolution
         public bool EnableBossDamageOnMiss = true;
         public bool EnableBossElementalPenetration = true;
         public bool EnableIconicEliteTuning = true;
+        public bool EnableCounterplayPayoffs = true;
+        public bool EnableEliteFormations = true;
+        public bool EnableTurnBasedCounterplay = true;
+        public bool EnableCombatHud = true;
+        public float CombatHudPosX = CombatHudPolicy.DefaultPosX;
+        public float CombatHudPosY = CombatHudPolicy.DefaultPosY;
 
         public bool EnableDebugLogging = false;
 
@@ -66,6 +72,14 @@ namespace WrathEnemyEvolution
                 TargetLockSeconds = 4f;
             if (!(FleeCooldownSeconds >= 6f && FleeCooldownSeconds <= 10f))
                 FleeCooldownSeconds = 8f;
+            CombatHudPosX = CombatHudPolicy.SanitizeSavedCoordinate(
+                CombatHudPosX,
+                CombatHudPolicy.DefaultPosX,
+                CombatHudPolicy.MaxPosX);
+            CombatHudPosY = CombatHudPolicy.SanitizeSavedCoordinate(
+                CombatHudPosY,
+                CombatHudPolicy.DefaultPosY,
+                CombatHudPolicy.MaxPosY);
         }
     }
 }

@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using WrathEnemyEvolution.Core;
 
 namespace WrathEnemyEvolution.Mechanics
 {
@@ -8,10 +9,18 @@ namespace WrathEnemyEvolution.Mechanics
         private GameObject m_Object;
         private Material m_Material;
         private LineRenderer m_Line;
+        private TelegraphPalette m_Palette;
         private int m_Stage = -1;
 
-        public static GroundTelegraph Show(Vector3 center, float radiusMeters, Vector3? coneDirection = null)
+        public static GroundTelegraph Show(
+            Vector3 center,
+            float radiusMeters,
+            Vector3? coneDirection = null,
+            TelegraphVisualStyle style = TelegraphVisualStyle.EliteDanger)
         {
+            if (!(radiusMeters > 0f && !float.IsNaN(radiusMeters) && !float.IsInfinity(radiusMeters)))
+                return null;
+
             var marker = new GroundTelegraph();
             try
             {
@@ -21,6 +30,7 @@ namespace WrathEnemyEvolution.Mechanics
                 if (shader == null || !shader.isSupported)
                     return null;
 
+                marker.m_Palette = CombatHudPolicy.GetPalette(style);
                 marker.m_Object = new GameObject("WEE_GroundTelegraph");
                 marker.m_Material = new Material(shader);
                 var line = marker.m_Line = marker.m_Object.AddComponent<LineRenderer>();
@@ -57,15 +67,41 @@ namespace WrathEnemyEvolution.Mechanics
             if (m_Object == null || !m_Object.activeInHierarchy || m_Line == null || !m_Line.enabled || m_Material == null)
                 return false;
 
-            const int active = 10;
-            int stage = remaining <= 0f ? active : Math.Max(0, active - (int)Math.Ceiling(active * remaining / duration));
+            int stage = CombatHudPolicy.ComputeWarningStage(remaining, duration);
             if (stage != m_Stage)
             {
                 m_Stage = stage;
-                m_Line.widthMultiplier = stage == active ? 0.16f : 0.13f + stage * 0.013f;
-                m_Material.color = stage == active ? new Color(1f, 0.47f, 0.02f)
-                    : new Color(1f, 0.65f - stage * 0.065f, 0.07f);
+                m_Line.widthMultiplier = CombatHudPolicy.ComputeRimWidth(stage);
+                if (stage >= CombatHudPolicy.ActiveWarningStage)
+                {
+                    m_Material.color = new Color(m_Palette.ActiveR, m_Palette.ActiveG, m_Palette.ActiveB);
+                }
+                else
+                {
+                    float t = CombatHudPolicy.ActiveWarningStage > 1
+                        ? stage / (float)(CombatHudPolicy.ActiveWarningStage - 1)
+                        : 1f;
+                    var startColor = new Color(m_Palette.StartR, m_Palette.StartG, m_Palette.StartB);
+                    var endColor = new Color(m_Palette.EndR, m_Palette.EndG, m_Palette.EndB);
+                    m_Material.color = Color.Lerp(startColor, endColor, t);
+                }
             }
+            return true;
+        }
+
+        // Smooth steady breathing pulse for turn-based telegraphs without real-time countdown.
+        public bool UpdateTurnBasedPulse(float timeSeconds)
+        {
+            if (m_Object == null || !m_Object.activeInHierarchy || m_Line == null || !m_Line.enabled || m_Material == null)
+                return false;
+
+            float safeTime = (!float.IsNaN(timeSeconds) && !float.IsInfinity(timeSeconds)) ? timeSeconds : 0f;
+            float pulse = 0.5f + 0.5f * Mathf.Sin(safeTime * 3.5f);
+            m_Line.widthMultiplier = 0.16f + pulse * 0.06f;
+            var startColor = new Color(m_Palette.StartR, m_Palette.StartG, m_Palette.StartB);
+            var endColor = new Color(m_Palette.EndR, m_Palette.EndG, m_Palette.EndB);
+            m_Material.color = Color.Lerp(startColor, endColor, 0.35f + pulse * 0.65f);
+            m_Stage = -1;
             return true;
         }
 
@@ -75,6 +111,7 @@ namespace WrathEnemyEvolution.Mechanics
             if (m_Material != null) UnityEngine.Object.Destroy(m_Material);
             m_Object = null;
             m_Material = null;
+            m_Line = null;
         }
     }
 }

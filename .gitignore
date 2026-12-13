@@ -22,6 +22,7 @@ GamePath.local.props
 Directory.Build.user.props
 
 # Logs, dumps, and temporary scratch artifacts
+.team/
 *.log
 *.tmp
 *.cache

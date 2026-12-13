@@ -25,6 +25,7 @@ namespace WrathEnemyEvolution
         private static EliteAffixRuntime s_EliteAffixRuntime;
         private static BossPhaseController s_BossPhaseController;
         private static AntiCheeseComponents s_AntiCheeseComponents;
+        private static CounterplayPayoffRuntime s_CounterplayPayoffRuntime;
         private static readonly CombatClock s_CombatClock = new CombatClock();
         internal static float CombatSeconds => Game.Instance?.Player == null ? 0f
             : s_CombatClock.Elapsed(Game.Instance.Player.GameTime.TotalSeconds);
@@ -53,6 +54,7 @@ namespace WrathEnemyEvolution
             modEntry.OnUpdate = OnUpdate;
             modEntry.OnToggle = OnToggle;
             modEntry.OnGUI = OnGUI;
+            modEntry.OnFixedGUI = CombatHudOverlay.OnFixedGUI;
             modEntry.OnSaveGUI = OnSaveGUI;
             modEntry.OnUnload = OnUnload;
 
@@ -65,6 +67,7 @@ namespace WrathEnemyEvolution
             s_EliteAffixRuntime = new EliteAffixRuntime();
             s_BossPhaseController = new BossPhaseController();
             s_AntiCheeseComponents = new AntiCheeseComponents();
+            s_CounterplayPayoffRuntime = new CounterplayPayoffRuntime();
 
             EventBus.Subscribe(s_Observers);
             EventBus.Subscribe(s_TacticalActions);
@@ -72,6 +75,7 @@ namespace WrathEnemyEvolution
             EventBus.Subscribe(s_EliteAffixRuntime);
             EventBus.Subscribe(s_BossPhaseController);
             EventBus.Subscribe(s_AntiCheeseComponents);
+            EventBus.Subscribe(s_CounterplayPayoffRuntime);
 
             Log($"WrathEnemyEvolution {modEntry.Info.Version} loaded.");
             return true;
@@ -119,6 +123,8 @@ namespace WrathEnemyEvolution
             BossPhaseController.ResetCombatState();
             EliteAffixRuntime.ResetCombatState();
             ElitePromotionController.ResetCombatState();
+            CounterplayPayoffRuntime.ResetCombatState();
+            CombatHudOverlay.Reset();
             CombatObservers.ResetTactics();
             CombatFeedback.Reset(keepJournal);
             s_CombatClock.Reset();
@@ -139,6 +145,7 @@ namespace WrathEnemyEvolution
                 TempBuffSuppressionService.Tick();
                 EliteAffixRuntime.Tick();
                 BossPhaseController.Tick();
+                CounterplayPayoffRuntime.Tick();
             }
         }
 
@@ -151,7 +158,9 @@ namespace WrathEnemyEvolution
         {
             try
             {
+                modEntry.OnFixedGUI = null;
                 ResetCombat();
+                CombatHudOverlay.DisposeResources();
                 if (s_TacticalActions != null)
                 {
                     EventBus.Unsubscribe(s_TacticalActions);
@@ -181,6 +190,11 @@ namespace WrathEnemyEvolution
                 {
                     EventBus.Unsubscribe(s_AntiCheeseComponents);
                     s_AntiCheeseComponents = null;
+                }
+                if (s_CounterplayPayoffRuntime != null)
+                {
+                    EventBus.Unsubscribe(s_CounterplayPayoffRuntime);
+                    s_CounterplayPayoffRuntime = null;
                 }
                 s_Harmony?.UnpatchAll(modEntry.Info.Id);
                 s_Harmony = null;
@@ -231,8 +245,8 @@ namespace WrathEnemyEvolution
             GUILayout.EndHorizontal();
 
             s_Page = GUILayout.Toolbar(s_Page, zh
-                ? new[] { "强度与保护", "技能与精英", "首领战", "即时战术", "战场情报", "反馈与诊断" }
-                : new[] { "Difficulty", "Abilities & elites", "Bosses", "RTwP", "Battle", "Diagnostics" });
+                ? new[] { "强度与保护", "技能与精英", "首领战", "即时与回合", "战场情报", "反馈与诊断" }
+                : new[] { "Difficulty", "Abilities & elites", "Bosses", "RTwP & TB", "Battle", "Diagnostics" });
             GUILayout.Space(6f);
 
             switch (s_Page)
@@ -287,6 +301,16 @@ namespace WrathEnemyEvolution
                     s.EnableEliteSystem = Toggle(s.EnableEliteSystem, "精英晋升 · 每名至多一个种族特质和一个通用词条",
                         "Elite promotions · up to one racial trait and one tactical affix");
                     s.EnableIconicEliteTuning = Toggle(s.EnableIconicEliteTuning, "为指定遭遇优先配装专属词条", "Curated affixes in selected encounters");
+                    bool payoffs = Toggle(s.EnableCounterplayPayoffs, "反制正向收益 · 破防、打断与破阵触发短时战术破口",
+                        "Counterplay payoffs · interrupts, breaks and formation shatters grant short tactical openings");
+                    if (s.EnableCounterplayPayoffs && !payoffs)
+                        CounterplayPayoffRuntime.ResetCombatState();
+                    s.EnableCounterplayPayoffs = payoffs;
+                    bool formations = Toggle(s.EnableEliteFormations, "精英小队阵型 · 双精英协同与击杀阵眼破阵奖励",
+                        "Elite squad formations · dual-elite synergy and anchor-kill formation break rewards");
+                    if (s.EnableEliteFormations && !formations)
+                        EliteAffixRuntime.ClearFormations();
+                    s.EnableEliteFormations = formations;
                     s.DynamicPromotionChancePercent = Slider(Tr("中型遭遇晋升概率", "Medium encounter chance"), s.DynamicPromotionChancePercent, 0, 100, "%");
                     bool suppress = Toggle(s.EnableTempBuffSuppression, "非首领驱散改为临时压制，15 秒或离战后恢复",
                         "Non-boss dispels suppress eligible buffs for 15s or until combat ends");
@@ -296,8 +320,9 @@ namespace WrathEnemyEvolution
                     GUILayout.Label(Tr("关闭临时压制后，原版驱散会正常移除增益。", "With suppression off, normal dispels remove buffs."));
                     break;
                 case 2:
-                    s.EnableBossPhaseSystem = Toggle(s.EnableBossPhaseSystem, "开启重点首领的血线阶段、联动与走位预警",
-                        "Boss HP phases, linked encounters and ground warnings");
+                    s.EnableBossPhaseSystem = Toggle(s.EnableBossPhaseSystem,
+                        "开启重点首领的专属阶段机制、反制破口、联动与走位预警",
+                        "Boss signature phases, counterplay openings, linked encounters and ground warnings");
                     s.EnablePrologueWaterElementalTrial = Toggle(s.EnablePrologueWaterElementalTrial, "护盾迷宫水元素试炼 · 火焰破甲并打断潮汐",
                         "Shield Maze trial · fire melts armor and interrupts the tide");
                     s.EnableStoryBossPhases = Toggle(s.EnableStoryBossPhases, "扩展剧情首领（默认关闭）· 赞提尔、赫普扎米拉、巴风特、德斯卡里、阿瑞露",
@@ -319,12 +344,21 @@ namespace WrathEnemyEvolution
                     s.EnableSmartScoring = Toggle(s.EnableSmartScoring, "智能施法 · 弱项、治疗和范围评分", "Smart spell scoring, healing and area targeting");
                     s.EnableSquadBlackboard = Toggle(s.EnableSquadBlackboard, "小队共享情报、破法和集火协同", "Squad knowledge, dispels and focus fire");
                     s.EnableCasterTacticalFlee = Toggle(s.EnableCasterTacticalFlee, "远程与施法者安全撤离", "Safe retreat for ranged units and casters");
+                    bool tbCounterplay = Toggle(s.EnableTurnBasedCounterplay,
+                        "回合制等效反制 · 首领预警、暗影狩猎与精英地面圈改为下回合/下轮结算",
+                        "Turn-based equivalent counterplay · boss telegraphs, Shadow Hunt and elite ground circles resolve next turn/round");
+                    if (s.EnableTurnBasedCounterplay && !tbCounterplay)
+                    {
+                        BossPhaseController.CancelTurnBasedState();
+                        EliteAffixRuntime.CancelTurnBasedState();
+                    }
+                    s.EnableTurnBasedCounterplay = tbCounterplay;
                     s.TargetLockSeconds = Slider(Tr("锁敌时间", "Target lock"), Mathf.RoundToInt(s.TargetLockSeconds), 3, 5, " s");
                     s.FleeCooldownSeconds = Slider(Tr("撤离冷却", "Retreat cooldown"), Mathf.RoundToInt(s.FleeCooldownSeconds), 6, 10, " s");
                     int tenths = Slider(Tr("每帧预算（0.1 毫秒）", "Frame budget (0.1 ms)"), Mathf.RoundToInt(s.FrameBudgetMs * 10), 10, 50);
                     s.FrameBudgetMs = tenths * 0.1f;
-                    GUILayout.Label(Tr($"预算 {s.FrameBudgetMs:F1} 毫秒。切换回合制后暂停即时调度和走位预警。",
-                        $"Budget {s.FrameBudgetMs:F1} ms. Turn-based mode suspends RTwP scheduling and new ground warnings."));
+                    GUILayout.Label(Tr($"预算 {s.FrameBudgetMs:F1} 毫秒。切换回合制后暂停即时 AI 调度；开启回合制等效反制时，首领预警、暗影狩猎与精英地面圈仍以回合节奏生效。",
+                        $"Budget {s.FrameBudgetMs:F1} ms. Turn-based mode suspends RTwP AI scheduling; with TB equivalent counterplay enabled, boss telegraphs, Shadow Hunt and elite ground circles run on turn cadence."));
                     break;
                 case 4:
                     DrawBattleReport(zh);
@@ -332,6 +366,16 @@ namespace WrathEnemyEvolution
                 case 5:
                     s.EnableCombatLog = Toggle(s.EnableCombatLog, "战斗简报与反制提示", "Combat log and counterplay hints");
                     s.EnableBarks = Toggle(s.EnableBarks, "头顶台词", "Overhead messages");
+                    GUILayout.BeginHorizontal();
+                    bool hudEnabled = Toggle(s.EnableCombatHud, "战中反制 HUD · 实时显示预警、破绽窗口与阵型（可拖动/折叠）",
+                        "In-combat Tactical HUD · live warnings, counter windows and formations (draggable/collapsible)");
+                    if (s.EnableCombatHud && !hudEnabled)
+                        CombatHudOverlay.Reset();
+                    s.EnableCombatHud = hudEnabled;
+                    GUILayout.FlexibleSpace();
+                    if (GUILayout.Button(Tr("重置 HUD 位置", "Reset HUD Position"), GUILayout.Width(150f)))
+                        CombatHudOverlay.ResetPosition();
+                    GUILayout.EndHorizontal();
                     s.EnableDebugLogging = Toggle(s.EnableDebugLogging, "详细调试日志", "Verbose debug log");
                     DrawDiagnostics(zh);
                     break;
@@ -354,6 +398,7 @@ namespace WrathEnemyEvolution
                 EliteAffixRuntime.AppendBattleReport(text, zh);
                 if (text.Length == 0)
                     text.AppendLine(zh ? "暂无可见的参战首领或精英。" : "No visible bosses or elites in combat.");
+                CounterplayPayoffRuntime.AppendBattleReport(text, zh);
                 text.AppendLine().AppendLine(zh ? "<b>我方增益压制</b>" : "<b>Suppressed party buffs</b>");
                 int count = 0;
                 foreach (var entry in TempBuffSuppressionService.ActiveSuppressions())

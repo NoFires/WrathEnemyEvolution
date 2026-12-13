@@ -290,7 +290,7 @@ namespace WrathEnemyEvolution.Blueprints
             s_Active.Remove(unit);
             s_Roles[(int)pack.Role]--;
             unit.Brain?.AvailableActions.RemoveAll(a => a?.Blueprint is TacticalCastSpell);
-            if (pack.Marker.IsAttached && !unit.IsDisposed)
+            if (pack.Marker != null && pack.Marker.IsAttached && !pack.Marker.IsDisposed && !unit.IsDisposed)
                 pack.Marker.Remove();
         }
 

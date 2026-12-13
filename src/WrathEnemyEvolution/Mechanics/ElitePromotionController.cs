@@ -31,6 +31,8 @@ namespace WrathEnemyEvolution.Mechanics
             public readonly HashSet<string> Seen = new HashSet<string>(StringComparer.Ordinal);
             public readonly EncounterPromotionRequest Request = new EncounterPromotionRequest();
             public readonly List<UniversalAffixId> Affixes = new List<UniversalAffixId>(3);
+            public readonly List<(UnitEntityData Unit, RoleArchetype Role, EliteLoadout Loadout, int Cr)> Promoted =
+                new List<(UnitEntityData, RoleArchetype, EliteLoadout, int)>(3);
         }
 
         private static readonly Dictionary<string, GroupState> s_Groups = new Dictionary<string, GroupState>(StringComparer.Ordinal);
@@ -85,7 +87,9 @@ namespace WrathEnemyEvolution.Mechanics
             try
             {
                 MentalResilienceRuntime.Remove(unit);
-                if (encounter.Marker.IsAttached)
+                if (unit.IsDisposed)
+                    return;
+                if (encounter.Marker != null && encounter.Marker.IsAttached && !encounter.Marker.IsDisposed)
                 {
                     if (encounter.BonusHp > 0 && !unit.Descriptor.State.IsDead)
                         unit.Damage = DifficultyScalingPolicy.DamageAfterRemovingBonus(
@@ -252,13 +256,16 @@ namespace WrathEnemyEvolution.Mechanics
                 var linkPartner = loadout.Affix == UniversalAffixId.AbyssalPainLink
                     ? EliteAffixRuntime.FindPainLinkPartner(info.Unit) : null;
                 var affix = EliteAffixPolicy.ResolveAvailableAffix(loadout.Affix, chapterEstimate, settings.EnableTempBuffSuppression,
-                    linkPartner != null, !CombatController.IsInTurnBasedCombat(), state.Affixes);
+                    linkPartner != null,
+                    TurnBasedCounterplayPolicy.AllowEliteGroundAffix(CombatController.IsInTurnBasedCombat(), settings.EnableTurnBasedCounterplay),
+                    state.Affixes);
                 if (affix != loadout.Affix)
                     loadout = new EliteLoadout(loadout.RaceTrait, affix, loadout.GrantMentalResilience);
-                if (!PromoteUnit(info.Unit, loadout, info.Cr, settings, linkPartner))
+                if (!PromoteUnit(info.Unit, info.Archetype, loadout, info.Cr, settings, linkPartner))
                     continue;
                 request.PriorPromotions[id] = info.Archetype;
                 state.Affixes.Add(affix);
+                state.Promoted.Add((info.Unit, info.Archetype, loadout, info.Cr));
                 PromotedElitesThisCombat++;
 
                 if (cnSummary.Length > 0)
@@ -274,9 +281,14 @@ namespace WrathEnemyEvolution.Mechanics
             {
                 CombatFeedback.LogBriefing("[精英识别] " + cnSummary, "[Elites Detected] " + enSummary);
             }
+
+            if (settings.EnableEliteFormations && state.Promoted.Count >= 2)
+            {
+                EliteAffixRuntime.TryRegisterSquadFormation(state.Request.GroupId, state.Promoted);
+            }
         }
 
-        private static bool PromoteUnit(UnitEntityData unit, EliteLoadout loadout, int cr, Settings settings, UnitEntityData linkPartner)
+        private static bool PromoteUnit(UnitEntityData unit, RoleArchetype archetype, EliteLoadout loadout, int cr, Settings settings, UnitEntityData linkPartner)
         {
             var encounter = ApplyTierScaling(unit, cr, isBoss: false, settings);
             if (encounter == null)
@@ -290,7 +302,15 @@ namespace WrathEnemyEvolution.Mechanics
             if (affixFeature != null && !unit.Descriptor.HasFact(affixFeature))
                 encounter.StoreFact(unit.Descriptor.AddFact(affixFeature));
 
-            EliteAffixRuntime.RegisterPromotedElite(unit, loadout, cr, linkPartner);
+            var roleCue = EliteAffixBlueprints.GetRoleVisualBuff(SquadFormationPolicy.ResolveRoleVisual(archetype));
+            if (roleCue != null && unit.Buffs != null)
+            {
+                var cueBuff = unit.Buffs.AddBuff(roleCue, unit, duration: null);
+                if (cueBuff != null)
+                    encounter.StoreFact(cueBuff);
+            }
+
+            EliteAffixRuntime.RegisterPromotedElite(unit, archetype, loadout, cr, linkPartner);
 
             if (unit.View != null)
             {

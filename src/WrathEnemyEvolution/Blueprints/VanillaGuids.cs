@@ -67,6 +67,13 @@ namespace WrathEnemyEvolution.Blueprints
         public const string BuffHaste = "03464790f40c3c24aa684b57155f3280";
         public const string BuffHeroism = "87ab2fed7feaaff47b62a3320a57ad8d";
         public const string BuffRage = "a1ffec0ce7c167a40aaea13dc49b757b";
+        public const string BuffStoneskin = "37a956d0e7a84ab0bb66baf784767047";
+        public const string BuffForesight = "8c385a7610aa409468f3a6c0f904ac92";
+        public const string BuffInspireCourageEffect = "6d6d9e06b76f5204a8b7856c78607d5d";
+        public const string BuffVampiricShadowShield = "b23eb856f521ba041bccd05a0e472604";
+        public const string BuffStudyTarget = "45548967b714e254aa83f23354f174b0";
+        public const string BuffSmiteEvil = "b6570b8cbb32eaf4ca8255d0ec3310b0";
+        public const string BuffFaerieFire = "cc383a9eaae4d2b45a925d442b367b54";
         public const string AbilityVitalStrikeStandard = "efc60c91b8e64f244b95c66b270dbd7c";
         public const string AbilityVitalStrikeImproved = "c714cd636700ac24a91ca3df43326b00";
         public const string AbilityVitalStrikeGreater = "11f971b6453f74d4594c538e3c88d499";
