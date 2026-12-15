@@ -19,9 +19,14 @@ on:
           - optional
           - miscellaneous
       dry_run:
-        description: "仅验证单测、压缩包结构与 Changelog/摘要生成，不实际上传到 Nexus Mods"
+        description: "仅验证单测、压缩包结构与 Changelog/摘要/简介生成，不实际上传到 Nexus Mods"
         required: false
         default: false
+        type: boolean
+      update_mod_description:
+        description: "上传时同步用 docs/nexus-description.bbcode 或 README.md 更新 Mod 主页简介"
+        required: false
+        default: true
         type: boolean
 
 permissions:
@@ -60,6 +65,7 @@ jobs:
           INPUT_TAG: ${{ github.event.inputs.tag }}
           INPUT_CATEGORY: ${{ github.event.inputs.category }}
           INPUT_DRY_RUN: ${{ github.event.inputs.dry_run }}
+          INPUT_UPDATE_DESC: ${{ github.event.inputs.update_mod_description }}
           GH_TOKEN: ${{ github.token }}
         run: |
           if ($env:EVENT_NAME -eq "workflow_dispatch") {
@@ -86,12 +92,14 @@ jobs:
 
           $category = if ($env:INPUT_CATEGORY) { $env:INPUT_CATEGORY.Trim() } else { "main" }
           $dryRun = if ($env:INPUT_DRY_RUN -eq "true") { "true" } else { "false" }
+          $updateDesc = if ($env:INPUT_UPDATE_DESC -eq "false") { "false" } else { "true" }
 
           $lines = @(
               "TAG=$tag",
               "VERSION=$version",
               "CATEGORY=$category",
-              "DRY_RUN=$dryRun"
+              "DRY_RUN=$dryRun",
+              "UPDATE_MOD_DESC=$updateDesc"
           ) -join "`n"
           [System.IO.File]::AppendAllText($env:GITHUB_ENV, "$lines`n", [System.Text.UTF8Encoding]::new($false))
           Write-Host "Resolved TAG=$tag, VERSION=$version, CATEGORY=$category, DRY_RUN=$dryRun"
@@ -170,20 +178,23 @@ jobs:
               throw "UMM archive verification failed."
           }
 
-      - name: Prepare plain-text changelog and description
+      - name: Prepare plain-text changelog, file description, and BBCode page description
         shell: pwsh
         env:
           EVENT_NAME: ${{ github.event_name }}
           RELEASE_BODY: ${{ github.event.release.body }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
           @'
           import os
+          import pathlib
           import re
           import subprocess
 
           tag = os.environ["TAG"]
           version = os.environ["VERSION"]
+          repo_url = os.environ["REPO_URL"].rstrip("/")
 
           def clean_markdown_for_nexus(raw: str) -> tuple[str, str]:
               text = raw.replace("\r\n", "\n").strip()
@@ -231,6 +242,141 @@ jobs:
                   summary = summary[:237].rstrip() + "..."
               return changelog_text, summary
 
+          def md_to_nexus_bbcode(md_text: str) -> str:
+              text = md_text.replace("\r\n", "\n").strip()
+
+              def inline_convert(s: str) -> str:
+                  s = re.sub(r"\[!\[[^\]]*\]\([^)]+\)\]\([^)]+\)", "", s)
+                  s = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", s)
+                  def repl_link(m):
+                      label, target = m.group(1).strip(), m.group(2).strip()
+                      if not target.startswith(("http://", "https://")):
+                          target = f"{repo_url}/blob/{tag}/{target.lstrip('./')}"
+                      return f"[url={target}]{label}[/url]"
+                  s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", repl_link, s)
+                  s = re.sub(r"`([^`]+)`", r"[b]\1[/b]", s)
+                  s = re.sub(r"\*\*(.+?)\*\*", r"[b]\1[/b]", s)
+                  s = re.sub(r"__(.+?)__", r"[b]\1[/b]", s)
+                  s = re.sub(r"(?<!\*)\*([^*\n]+?)\*(?!\*)", r"[i]\1[/i]", s)
+                  return s.strip()
+
+              out: list[str] = []
+              lines = text.splitlines()
+              i = 0
+              in_code = False
+              code_buf: list[str] = []
+              in_list = False
+              list_ordered = False
+              quote_buf: list[str] = []
+
+              def close_list():
+                  nonlocal in_list
+                  if in_list:
+                      out.append("[/list]")
+                      in_list = False
+
+              def flush_quote():
+                  nonlocal quote_buf
+                  if quote_buf:
+                      out.append("[quote]" + "\n".join(quote_buf) + "[/quote]")
+                      quote_buf = []
+
+              while i < len(lines):
+                  raw = lines[i]
+                  stripped = raw.strip()
+                  if stripped.startswith("```"):
+                      close_list()
+                      flush_quote()
+                      if not in_code:
+                          in_code = True
+                          code_buf = []
+                      else:
+                          out.append("[code]\n" + "\n".join(code_buf) + "\n[/code]")
+                          in_code = False
+                      i += 1
+                      continue
+                  if in_code:
+                      code_buf.append(raw)
+                      i += 1
+                      continue
+
+                  if stripped.startswith(">"):
+                      close_list()
+                      qline = inline_convert(stripped.lstrip(">").strip())
+                      if qline:
+                          quote_buf.append(qline)
+                      i += 1
+                      continue
+                  else:
+                      flush_quote()
+
+                  if not stripped:
+                      close_list()
+                      if out and out[-1] != "":
+                          out.append("")
+                      i += 1
+                      continue
+
+                  if re.match(r"^-{3,}$", stripped) or re.match(r"^\*{3,}$", stripped):
+                      close_list()
+                      out.append("[line]")
+                      i += 1
+                      continue
+
+                  if stripped.startswith("|") and stripped.endswith("|"):
+                      close_list()
+                      table_rows = []
+                      while i < len(lines) and lines[i].strip().startswith("|") and lines[i].strip().endswith("|"):
+                          tline = lines[i].strip()
+                          if not re.match(r"^\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$", tline):
+                              table_rows.append([inline_convert(c.strip()) for c in tline.strip("|").split("|")])
+                          i += 1
+                      if len(table_rows) > 1:
+                          headers = table_rows[0]
+                          out.append("[list]")
+                          for row in table_rows[1:]:
+                              if len(row) == 2:
+                                  out.append(f"[*][b]{row[0]}[/b]: {row[1]}")
+                              else:
+                                  out.append("[*]" + " | ".join(f"[b]{h}[/b]: {v}" for h, v in zip(headers, row)))
+                          out.append("[/list]")
+                      continue
+
+                  hm = re.match(r"^(#{1,6})\s+(.*)$", stripped)
+                  if hm:
+                      close_list()
+                      level = len(hm.group(1))
+                      title = inline_convert(hm.group(2))
+                      if title:
+                          size = 5 if level == 1 else (4 if level == 2 else 3)
+                          out.append(f"[size={size}][b]{title}[/b][/size]")
+                      i += 1
+                      continue
+
+                  um = re.match(r"^[-*+]\s+(.*)$", stripped)
+                  om = re.match(r"^\d+\.\s+(.*)$", stripped)
+                  if um or om:
+                      ordered = bool(om)
+                      item_text = inline_convert((om or um).group(1))
+                      if not in_list or list_ordered != ordered:
+                          close_list()
+                          in_list = True
+                          list_ordered = ordered
+                          out.append("[list=1]" if ordered else "[list]")
+                      out.append(f"[*]{item_text}")
+                      i += 1
+                      continue
+
+                  close_list()
+                  converted = inline_convert(stripped)
+                  if converted:
+                      out.append(converted)
+                  i += 1
+
+              close_list()
+              flush_quote()
+              return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+
           body = (os.environ.get("RELEASE_BODY") or "").replace("\r\n", "\n").strip()
           if not body and os.environ.get("EVENT_NAME") == "workflow_dispatch":
               proc = subprocess.run(
@@ -272,15 +418,30 @@ jobs:
 
           changelog, file_desc = clean_markdown_for_nexus(raw_notes)
 
+          bbcode_path = pathlib.Path("docs/nexus-description.bbcode")
+          readme_path = pathlib.Path("README.md")
+          page_desc = ""
+          desc_source = "none"
+          if bbcode_path.is_file():
+              candidate = bbcode_path.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
+              if candidate and (version in candidate or not readme_path.is_file()):
+                  page_desc = candidate
+                  desc_source = "docs/nexus-description.bbcode"
+          if not page_desc and readme_path.is_file():
+              page_desc = md_to_nexus_bbcode(readme_path.read_text(encoding="utf-8"))
+              desc_source = "README.md (auto BBCode)"
+
           eof = "__NEXUS_CHANGELOG_EOF__"
-          while eof in changelog or eof in file_desc:
+          while eof in changelog or eof in file_desc or eof in page_desc:
               eof += "_X"
 
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
               env_file.write(f"CHANGELOG<<{eof}\n{changelog}\n{eof}\n")
               env_file.write(f"FILE_DESC<<{eof}\n{file_desc}\n{eof}\n")
+              env_file.write(f"PAGE_DESC<<{eof}\n{page_desc}\n{eof}\n")
+              env_file.write(f"PAGE_DESC_SOURCE={desc_source}\n")
 
-          print(f"Prepared Nexus changelog from {source} ({len(changelog)} chars), description ({len(file_desc)} chars)")
+          print(f"Prepared Nexus changelog from {source} ({len(changelog)} chars), file desc ({len(file_desc)} chars), page desc from {desc_source} ({len(page_desc)} chars)")
           '@ | python -
           if ($LASTEXITCODE -ne 0) {
               throw "Failed to prepare changelog."
@@ -367,7 +528,8 @@ jobs:
           Write-Host "  Version:     $($env:VERSION)"
           Write-Host "  File:        $($env:ZIP_PATH)"
           Write-Host "  Category:    $($env:CATEGORY)"
-          Write-Host "  Description: $($env:FILE_DESC)"
+          Write-Host "  File Desc:   $($env:FILE_DESC)"
+          Write-Host "  Page Desc:   $($env:PAGE_DESC_SOURCE) ($($env:PAGE_DESC.Length) chars)"
           Write-Host "  Changelog preview:`n$($env:CHANGELOG)"
 
       - name: Upload to Nexus Mods
@@ -385,3 +547,42 @@ jobs:
           category: ${{ env.CATEGORY }}
           archive_existing_version: true
           update_mod_version: true
+
+      - name: Update Nexus Mods page description
+        if: env.DRY_RUN != 'true' && env.UPDATE_MOD_DESC == 'true' && env.PAGE_DESC != ''
+        shell: pwsh
+        env:
+          NEXUS_API_KEY: ${{ secrets.NEXUSMODS_API_KEY }}
+        run: |
+          @'
+          import json, os, urllib.error, urllib.request
+
+          key = os.environ["NEXUS_API_KEY"].strip()
+          mod_id = os.environ["RESOLVED_MOD_ID"].strip()
+          page_desc = os.environ["PAGE_DESC"].strip()
+          if not page_desc:
+              print("Empty page description; skipping PATCH.")
+              raise SystemExit(0)
+
+          payload = json.dumps({"description": page_desc}).encode("utf-8")
+          req = urllib.request.Request(
+              f"https://api.nexusmods.com/v3/mods/{mod_id}",
+              data=payload,
+              headers={
+                  "apikey": key,
+                  "User-Agent": "WrathEnemyEvolution-CI/1.0",
+                  "Content-Type": "application/json",
+                  "Accept": "application/json",
+              },
+              method="PATCH",
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  print(f"Updated Nexus Mods page description for mod {mod_id} (HTTP {resp.status}, source={os.environ.get('PAGE_DESC_SOURCE')})")
+          except urllib.error.HTTPError as err:
+              body = err.read().decode("utf-8", errors="replace")
+              raise SystemExit(f"Failed to update Nexus Mods page description (HTTP {err.code}): {body}")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) {
+              throw "Failed to update Nexus Mods page description."
+          }
