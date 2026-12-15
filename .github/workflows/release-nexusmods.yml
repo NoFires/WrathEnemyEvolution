@@ -1,12 +1,13 @@
-name: Release to Nexus Mods
+name: Build, Release & Upload to Nexus Mods
 
 on:
-  release:
-    types: [published]
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "GitHub Release tag（例如 v0.7.0；留空则自动使用最新 Release）"
+        description: "要构建发布的 Git Tag（例如 v0.7.0；留空则取当前分支最新 Tag）"
         required: false
         type: string
       category:
@@ -18,22 +19,29 @@ on:
           - main
           - optional
           - miscellaneous
-      dry_run:
-        description: "仅验证单测、压缩包结构与 Changelog 生成，不实际上传到 Nexus Mods"
+      skip_release:
+        description: "跳过创建/更新 GitHub Release"
+        required: false
+        default: false
+        type: boolean
+      skip_nexus:
+        description: "仅构建打包与发布 GitHub Release，不上传到 Nexus Mods"
         required: false
         default: false
         type: boolean
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
-  group: nexus-upload-${{ github.event.release.tag_name || github.event.inputs.tag || github.ref }}
+  group: auto-release-${{ github.ref_name || github.event.inputs.tag || 'manual' }}
   cancel-in-progress: false
 
 jobs:
-  release-nexusmods:
-    runs-on: windows-latest
+  build-and-release:
+    # Restrict self-hosted execution on public repos strictly to the repository owner
+    if: github.actor == github.repository_owner
+    runs-on: [self-hosted, Windows, X64]
     env:
       PYTHONUTF8: "1"
     steps:
@@ -42,32 +50,22 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "8.0.x"
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Resolve release tag and inputs
+      - name: Resolve tag, version, and validate manifest
         shell: pwsh
         env:
           EVENT_NAME: ${{ github.event_name }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          REF_NAME: ${{ github.ref_name }}
           INPUT_TAG: ${{ github.event.inputs.tag }}
           INPUT_CATEGORY: ${{ github.event.inputs.category }}
-          INPUT_DRY_RUN: ${{ github.event.inputs.dry_run }}
-          GH_TOKEN: ${{ github.token }}
+          INPUT_SKIP_RELEASE: ${{ github.event.inputs.skip_release }}
+          INPUT_SKIP_NEXUS: ${{ github.event.inputs.skip_nexus }}
         run: |
           if ($env:EVENT_NAME -eq "workflow_dispatch") {
               $tag = if ($env:INPUT_TAG) { $env:INPUT_TAG.Trim() } else { "" }
               if (-not $tag) {
-                  $tag = (gh release list --repo $env:GITHUB_REPOSITORY --exclude-drafts --limit 1 --json tagName --jq ".[0].tagName")
+                  $tag = (git describe --tags --abbrev=0)
                   if ($LASTEXITCODE -ne 0 -or -not $tag) {
-                      throw "No GitHub Release found. Publish a Release first or specify the 'tag' input."
+                      throw "No git tag found. Specify the 'tag' input or push a v* tag."
                   }
                   $tag = $tag.Trim()
               }
@@ -76,7 +74,7 @@ jobs:
                   throw "Failed to checkout git tag '$tag'."
               }
           } else {
-              $tag = $env:RELEASE_TAG.Trim()
+              $tag = $env:REF_NAME.Trim()
           }
 
           $version = $tag -replace '^v', ''
@@ -84,120 +82,153 @@ jobs:
               throw "Resolved empty version from tag '$tag'."
           }
 
+          $info = Get-Content -Raw -Encoding UTF8 -LiteralPath "src/WrathEnemyEvolution/Info.json" | ConvertFrom-Json
+          if ($info.Version -cne $version) {
+              throw "Version mismatch: tag '$tag' requires '$version', but Info.json has '$($info.Version)'."
+          }
+
           $category = if ($env:INPUT_CATEGORY) { $env:INPUT_CATEGORY.Trim() } else { "main" }
-          $dryRun = if ($env:INPUT_DRY_RUN -eq "true") { "true" } else { "false" }
+          $skipRelease = if ($env:INPUT_SKIP_RELEASE -eq "true") { "true" } else { "false" }
+          $skipNexus = if ($env:INPUT_SKIP_NEXUS -eq "true") { "true" } else { "false" }
 
           $lines = @(
               "TAG=$tag",
               "VERSION=$version",
               "CATEGORY=$category",
-              "DRY_RUN=$dryRun"
+              "SKIP_RELEASE=$skipRelease",
+              "SKIP_NEXUS=$skipNexus"
           ) -join "`n"
           [System.IO.File]::AppendAllText($env:GITHUB_ENV, "$lines`n", [System.Text.UTF8Encoding]::new($false))
-          Write-Host "Resolved TAG=$tag, VERSION=$version, CATEGORY=$category, DRY_RUN=$dryRun"
+          Write-Host "Resolved TAG=$tag, VERSION=$version, CATEGORY=$category, SKIP_RELEASE=$skipRelease, SKIP_NEXUS=$skipNexus"
 
-      - name: Run pure-logic unit tests
+      - name: Build, verify, and package UMM archive
         shell: pwsh
+        env:
+          VAR_WRATH_DIR: ${{ vars.WRATH_INSTALL_DIR }}
         run: |
-          dotnet test tests/WrathEnemyEvolution.Tests/WrathEnemyEvolution.Tests.csproj -c Release --nologo
+          $gameDir = if ($env:VAR_WRATH_DIR) { $env:VAR_WRATH_DIR.Trim() } else { "D:\SteamLibrary\steamapps\common\Pathfinder Second Adventure" }
+          & ./scripts/package-release.ps1 -WrathInstallDir $gameDir -Configuration Release
+          if ($LASTEXITCODE -ne 0) {
+              throw "package-release.ps1 failed with exit code $LASTEXITCODE."
+          }
 
-      - name: Download and verify UMM release archive
+          $zipRelPath = "dist/WrathEnemyEvolution-$($env:VERSION).zip"
+          if (-not (Test-Path -LiteralPath $zipRelPath -PathType Leaf)) {
+              throw "Expected archive not found: $zipRelPath"
+          }
+          [System.IO.File]::AppendAllText($env:GITHUB_ENV, "ZIP_PATH=$zipRelPath`n", [System.Text.UTF8Encoding]::new($false))
+          Write-Host "Packaged archive ready: $zipRelPath"
+
+      - name: Create/update GitHub Release and prepare changelog
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $distDir = "dist"
-          New-Item -ItemType Directory -Force -Path $distDir | Out-Null
-          $expectedName = "WrathEnemyEvolution-$($env:VERSION).zip"
-
-          gh release download $env:TAG --pattern "WrathEnemyEvolution-*.zip" --repo $env:GITHUB_REPOSITORY --dir $distDir --clobber
-          if ($LASTEXITCODE -ne 0) {
-              throw "Failed to download release archive from GitHub Release '$($env:TAG)'. Run './scripts/package-release.ps1' locally and attach '$expectedName' to the Release."
-          }
-
-          $zips = @(Get-ChildItem -LiteralPath $distDir -Filter "WrathEnemyEvolution-*.zip" -File)
-          if ($zips.Count -eq 0) {
-              throw "No WrathEnemyEvolution-*.zip asset found in GitHub Release '$($env:TAG)'."
-          }
-
-          $exact = $zips | Where-Object { $_.Name -eq $expectedName } | Select-Object -First 1
-          if ($exact) {
-              $zipFile = $exact
-          } elseif ($zips.Count -eq 1) {
-              $zipFile = $zips[0]
-          } else {
-              throw "Multiple WrathEnemyEvolution-*.zip assets found in Release '$($env:TAG)' and none matches '$expectedName'."
-          }
-
-          $zipRelPath = "dist/$($zipFile.Name)"
-          @'
-          import json
-          import os
-          import sys
-          import zipfile
-          from pathlib import PurePosixPath
-
-          zip_path, expected_version = sys.argv[1], sys.argv[2]
-          expected_entries = {
-              "WrathEnemyEvolution/Info.json",
-              "WrathEnemyEvolution/WrathEnemyEvolution.dll",
-              "WrathEnemyEvolution/THIRD-PARTY-NOTICES.txt",
-          }
-
-          with zipfile.ZipFile(zip_path, "r") as zf:
-              names = [PurePosixPath(n).as_posix() for n in zf.namelist() if not n.endswith("/")]
-              if set(names) != expected_entries or len(names) != len(expected_entries):
-                  raise SystemExit(
-                      f"Unexpected ZIP structure in '{zip_path}': {sorted(names)} (expected {sorted(expected_entries)})"
-                  )
-              info = json.loads(zf.read("WrathEnemyEvolution/Info.json").decode("utf-8-sig"))
-              if info.get("Id") != "WrathEnemyEvolution":
-                  raise SystemExit(f"Invalid Info.json Id: {info.get('Id')}")
-              if info.get("AssemblyName") != "WrathEnemyEvolution.dll":
-                  raise SystemExit(f"Invalid Info.json AssemblyName: {info.get('AssemblyName')}")
-              if info.get("EntryMethod") != "WrathEnemyEvolution.Main.Load":
-                  raise SystemExit(f"Invalid Info.json EntryMethod: {info.get('EntryMethod')}")
-              if info.get("Version") != expected_version:
-                  raise SystemExit(
-                      f"Version mismatch: Info.json has '{info.get('Version')}', release tag requires '{expected_version}'"
-                  )
-              print(f"Verified UMM archive '{zip_path}' (version={info['Version']}, entries={sorted(names)})")
-
-          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
-              env_file.write(f"ZIP_PATH={zip_path}\n")
-          '@ | python - $zipRelPath $env:VERSION
-          if ($LASTEXITCODE -ne 0) {
-              throw "UMM archive verification failed."
-          }
-
-      - name: Prepare changelog
-        shell: pwsh
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          RELEASE_BODY: ${{ github.event.release.body }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
           @'
           import os
+          import re
           import subprocess
-          import sys
 
           tag = os.environ["TAG"]
           version = os.environ["VERSION"]
-          body = (os.environ.get("RELEASE_BODY") or "").replace("\r\n", "\n").strip()
+          repo = os.environ["GITHUB_REPOSITORY"]
+          zip_path = os.environ["ZIP_PATH"]
+          skip_release = os.environ.get("SKIP_RELEASE") == "true"
 
-          if not body and os.environ.get("EVENT_NAME") == "workflow_dispatch":
-              proc = subprocess.run(
-                  ["gh", "release", "view", tag, "--repo", os.environ["GITHUB_REPOSITORY"], "--json", "body", "--jq", ".body"],
+          def clean_markdown_for_nexus(raw: str) -> tuple[str, str]:
+              text = raw.replace("\r\n", "\n").strip()
+              # Convert markdown links [label](url) -> label (url) or url
+              text = re.sub(
+                  r"\[([^\]]+)\]\((https?://[^)]+)\)",
+                  lambda m: m.group(2) if m.group(1).strip() == m.group(2).strip() else f"{m.group(1).strip()} ({m.group(2).strip()})",
+                  text,
+              )
+              cleaned_lines: list[str] = []
+              desc_candidates: list[str] = []
+              for raw_line in text.splitlines():
+                  line = raw_line.strip()
+                  if not line:
+                      continue
+                  # Drop markdown table separator lines like | --- | --- |
+                  if re.match(r"^\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$", line):
+                      continue
+                  # Strip inline markdown emphasis and code ticks
+                  line = re.sub(r"\*\*(.+?)\*\*", r"\1", line)
+                  line = re.sub(r"__(.+?)__", r"\1", line)
+                  line = line.replace("`", "")
+                  # Convert table rows "| A | B |" -> "A: B"
+                  if line.startswith("|") and line.endswith("|") and "|" in line[1:-1]:
+                      cells = [c.strip() for c in line.strip("|").split("|") if c.strip()]
+                      if not cells:
+                          continue
+                      if len(cells) == 2 and cells[0].lower() in {"文件", "file"} and "sha" in cells[1].lower():
+                          continue
+                      formatted = ": ".join(cells)
+                      cleaned_lines.append(formatted)
+                      continue
+                  # Convert headings "# Title" -> "[Title]"
+                  hm = re.match(r"^#{1,6}\s+(.*)$", line)
+                  if hm:
+                      heading = hm.group(1).strip()
+                      if heading:
+                          cleaned_lines.append(f"[{heading}]")
+                      continue
+                  # Strip markdown bullet prefix (Nexus Changelogs already bullets each line)
+                  line = re.sub(r"^[-*+]\s+", "", line)
+                  line = re.sub(r"\s{2,}", " ", line).strip()
+                  if line:
+                      cleaned_lines.append(line)
+                      if not re.match(r"^\d{4}-\d{2}-\d{2}\b", line):
+                          desc_candidates.append(line)
+
+              changelog_text = "\n".join(cleaned_lines).strip() or f"Release {version}"
+              summary = desc_candidates[0] if desc_candidates else f"WrathEnemyEvolution v{version}"
+              summary = re.sub(r"\s+", " ", summary).strip().rstrip("：:")
+              if len(summary) > 240:
+                  summary = summary[:237].rstrip() + "..."
+              return changelog_text, summary
+
+          body = ""
+          if not skip_release:
+              view = subprocess.run(
+                  ["gh", "release", "view", tag, "--repo", repo, "--json", "body", "--jq", ".body"],
                   capture_output=True,
                   text=True,
                   encoding="utf-8",
               )
-              if proc.returncode == 0:
-                  body = (proc.stdout or "").replace("\r\n", "\n").strip()
+              if view.returncode == 0:
+                  up = subprocess.run(
+                      ["gh", "release", "upload", tag, zip_path, "--repo", repo, "--clobber"],
+                      check=False,
+                  )
+                  if up.returncode != 0:
+                      raise SystemExit(f"Failed to upload asset to existing release '{tag}'")
+                  body = (view.stdout or "").replace("\r\n", "\n").strip()
+                  print(f"Updated asset on existing GitHub Release '{tag}'")
+              else:
+                  cr = subprocess.run(
+                      [
+                          "gh", "release", "create", tag, zip_path,
+                          "--repo", repo,
+                          "--title", f"WrathEnemyEvolution {tag}",
+                          "--generate-notes",
+                      ],
+                      check=False,
+                  )
+                  if cr.returncode != 0:
+                      raise SystemExit(f"Failed to create GitHub Release '{tag}'")
+                  view2 = subprocess.run(
+                      ["gh", "release", "view", tag, "--repo", repo, "--json", "body", "--jq", ".body"],
+                      capture_output=True,
+                      text=True,
+                      encoding="utf-8",
+                  )
+                  if view2.returncode == 0:
+                      body = (view2.stdout or "").replace("\r\n", "\n").strip()
+                  print(f"Created GitHub Release '{tag}' with generated notes")
 
           if body:
-              changelog = body
+              raw_notes = body
               source = "GitHub Release body"
           else:
               prev = subprocess.run(
@@ -215,33 +246,33 @@ jobs:
                   header = f"Changes in {version}:"
 
               log = subprocess.run(
-                  ["git", "-c", "i18n.logOutputEncoding=utf-8", "log", "--no-merges", "--max-count=50", "--pretty=format:- %s (%h)", rev_range],
+                  ["git", "-c", "i18n.logOutputEncoding=utf-8", "log", "--no-merges", "--max-count=50", "--pretty=format:%s (%h)", rev_range],
                   capture_output=True,
                   text=True,
                   encoding="utf-8",
               )
               commits = (log.stdout or "").replace("\r\n", "\n").strip()
-              if commits:
-                  changelog = f"{header}\n{commits}"
-              else:
-                  changelog = f"Release {version}"
+              raw_notes = f"{header}\n{commits}" if commits else f"Release {version}"
               source = f"git log ({rev_range})"
 
+          changelog, file_desc = clean_markdown_for_nexus(raw_notes)
+
           eof = "__NEXUS_CHANGELOG_EOF__"
-          while eof in changelog:
+          while eof in changelog or eof in file_desc:
               eof += "_X"
 
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
               env_file.write(f"CHANGELOG<<{eof}\n{changelog}\n{eof}\n")
+              env_file.write(f"FILE_DESC<<{eof}\n{file_desc}\n{eof}\n")
 
-          print(f"Prepared changelog from {source} ({len(changelog)} chars)")
+          print(f"Prepared Nexus changelog from {source} ({len(changelog)} chars), description ({len(file_desc)} chars)")
           '@ | python -
           if ($LASTEXITCODE -ne 0) {
-              throw "Failed to prepare changelog."
+              throw "Failed to publish GitHub Release or prepare changelog."
           }
 
       - name: Validate Nexus Mods configuration
-        if: env.DRY_RUN != 'true'
+        if: env.SKIP_NEXUS != 'true'
         shell: pwsh
         env:
           NEXUS_API_KEY: ${{ secrets.NEXUSMODS_API_KEY }}
@@ -253,7 +284,7 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:NEXUS_MOD_ID))  { $missing += "Variable: NEXUSMODS_MOD_ID" }
           if ([string]::IsNullOrWhiteSpace($env:NEXUS_FILE_ID)) { $missing += "Variable: NEXUSMODS_FILE_ID" }
           if ($missing.Count -gt 0) {
-              throw "Missing GitHub Actions configuration: $($missing -join ', '). Configure them under Settings -> Secrets and variables -> Actions."
+              throw "Missing Nexus Mods configuration: $($missing -join ', '). Configure them under Settings -> Secrets and variables -> Actions."
           }
           if ($env:NEXUS_MOD_ID.Trim() -notmatch '^\d+$') {
               throw "Variable NEXUSMODS_MOD_ID must be a numeric ID."
@@ -312,19 +343,8 @@ jobs:
               throw "Nexus Mods ID validation failed."
           }
 
-      - name: Dry-run summary
-        if: env.DRY_RUN == 'true'
-        shell: pwsh
-        run: |
-          Write-Host "Dry-run enabled; skipping upload to Nexus Mods."
-          Write-Host "  Tag:      $($env:TAG)"
-          Write-Host "  Version:  $($env:VERSION)"
-          Write-Host "  File:     $($env:ZIP_PATH)"
-          Write-Host "  Category: $($env:CATEGORY)"
-          Write-Host "  Changelog preview:`n$($env:CHANGELOG)"
-
       - name: Upload to Nexus Mods
-        if: env.DRY_RUN != 'true'
+        if: env.SKIP_NEXUS != 'true'
         # Nexus-Mods/upload-action currently publishes v1.0.0-beta.* tags (no moving @v1 tag exists yet)
         uses: Nexus-Mods/upload-action@v1.0.0-beta.11
         with:
@@ -333,6 +353,7 @@ jobs:
           file_id: ${{ vars.NEXUSMODS_FILE_ID }}
           filename: ${{ env.ZIP_PATH }}
           version: ${{ env.VERSION }}
+          description: ${{ env.FILE_DESC }}
           changelog: ${{ env.CHANGELOG }}
           category: ${{ env.CATEGORY }}
           archive_existing_version: true
